@@ -9,4 +9,6 @@ spillover/
 cache/
 __pycache__/
 *.pyc
-.venv/
+.venv/seed.sql
+.env.local
+dev.db
