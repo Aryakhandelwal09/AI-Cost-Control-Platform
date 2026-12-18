@@ -1,0 +1,12 @@
+# environment & secrets — NEVER commit
+.env
+.env.local
+.env.prod
+
+# local database & runtime files
+dev.db
+spillover/
+cache/
+__pycache__/
+*.pyc
+.venv/
