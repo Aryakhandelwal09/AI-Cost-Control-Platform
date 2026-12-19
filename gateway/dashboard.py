@@ -3,6 +3,7 @@
 Run locally:  streamlit run gateway/dashboard.py
 All dollar figures are cost at LIST price; real spend on the free tier is $0.
 """
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -13,6 +14,15 @@ sys.path.insert(0, str(ROOT))
 import pandas as pd  # noqa: E402
 import plotly.express as px  # noqa: E402
 import streamlit as st  # noqa: E402
+
+# Streamlit Cloud only loads its secrets when st.secrets is first touched, and gateway.config reads its
+# settings the moment it is imported. So copy secrets into the environment BEFORE importing gateway code.
+try:
+    for _key, _val in st.secrets.items():
+        if isinstance(_val, str):
+            os.environ.setdefault(_key, _val)
+except Exception:
+    pass   # running locally without a secrets file: settings come from .env.local as before
 
 from agents.cache_agent import run_cache_agent  # noqa: E402
 from agents.model_agent import run_model_agent  # noqa: E402
