@@ -1,0 +1,16 @@
+# Pinned versions (checked Dec 2026). Never loosen to >= : free-tier demos break on surprise upgrades.
+fastapi==0.168.3
+uvicorn==0.58.0
+SQLAlchemy==2.1.10
+aiosqlite==0.22.1
+asyncpg==0.32.0
+pydantic==2.14.4
+pydantic-settings==2.16.4
+httpx==0.29.0
+Faker==40.83.0
+streamlit==1.68.0
+plotly==7.2.0
+pandas==3.0.6
+pyarrow==26.0.1
+tiktoken==0.14.0
+greenlet==3.5.6

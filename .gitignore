@@ -13,3 +13,11 @@ __pycache__/
 .env.local
 dev.db
 seed.sql
+.team_keys.env
+.env.local
+.env.prod
+seed.sql
+dev.db
+spillover/*.jsonl*
+cache/*.parquet
+cache/*.json

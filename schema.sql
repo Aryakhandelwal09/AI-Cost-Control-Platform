@@ -1,27 +1,29 @@
--- schema.sql  (PostgreSQL / Supabase)
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
+-- PostgreSQL schema for Supabase. Paste into the Supabase SQL editor and run ONCE.
+-- (Local dev uses schema_sqlite.sql: same columns, SQLite-friendly types.)
 
 CREATE TABLE IF NOT EXISTS requests (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  created_at timestamptz DEFAULT now(),
-  team text NOT NULL,
-  feature text,
-  model text,
-  prompt_tokens int,
+  id                uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  created_at        timestamptz DEFAULT now(),
+  team              text,            -- 'support-bot', 'email-drafter', 'rogue-script'
+  feature           text,            -- 'faq-answer', 'draft-email', ...
+  model             text,            -- 'openai/gpt-oss-20b', ...
+  prompt_tokens     int,
   completion_tokens int,
-  latency_ms int,
-  cost_usd numeric(10,6),
-  prompt_hash text,
-  rejected boolean DEFAULT false,
-  degraded boolean DEFAULT false
+  latency_ms        int,
+  cost_usd          numeric(10,6),   -- cost at LIST price (free tier = real $0)
+  prompt_hash       text,            -- sha256 of normalized prompt (Agent 1)
+  prompt_preview    text,            -- first ~80 chars of the last user message (evidence)
+  rejected          boolean DEFAULT false,
+  degraded          boolean DEFAULT false
 );
 
 CREATE TABLE IF NOT EXISTS teams (
-  api_key text PRIMARY KEY,
-  team text NOT NULL,
-  daily_cap_usd numeric(8,4) NOT NULL,
-  default_model text
+  api_key        text PRIMARY KEY,
+  team           text,
+  daily_cap_usd  numeric(8,4),
+  default_model  text
 );
 
-CREATE INDEX IF NOT EXISTS idx_requests_team_time ON requests (team, created_at);
-CREATE INDEX IF NOT EXISTS idx_requests_hash ON requests (prompt_hash);
+-- Indexes for the two hot queries: today's spend per team (caps) and duplicate grouping (Agent 1)
+CREATE INDEX IF NOT EXISTS idx_requests_team_created ON requests (team, created_at);
+CREATE INDEX IF NOT EXISTS idx_requests_prompt_hash  ON requests (prompt_hash);

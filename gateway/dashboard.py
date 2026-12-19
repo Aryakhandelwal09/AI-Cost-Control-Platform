@@ -1,0 +1,185 @@
+"""Streamlit dashboard: spend, caps, recommendations with evidence.
+
+Run locally:  streamlit run gateway/dashboard.py
+All dollar figures are cost at LIST price; real spend on the free tier is $0.
+"""
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+import pandas as pd  # noqa: E402
+import plotly.express as px  # noqa: E402
+import streamlit as st  # noqa: E402
+
+from agents.cache_agent import run_cache_agent  # noqa: E402
+from agents.model_agent import run_model_agent  # noqa: E402
+from backfill import run_backfill  # noqa: E402
+from gateway import dashboard_data as dd  # noqa: E402
+from gateway.pricing import PRICES, PRICES_AS_OF  # noqa: E402
+
+st.set_page_config(page_title="AI Cost Control", layout="wide")
+WINDOWS = {"Last hour": 1, "Last 24 hours": 24, "Last 7 days": 24 * 7, "All (30 days)": None}
+
+
+def money(x: float, places: int = 6) -> str:
+    return f"${x:,.{places}f}"
+
+
+# ---------- sidebar ----------
+with st.sidebar:
+    st.header("Controls")
+    window_label = st.selectbox("Time window", list(WINDOWS), index=3, key="window")
+    live = st.toggle("Live view (refresh every 5 s)", value=False, key="live")
+    if st.button("Refresh now", key="refresh", width="stretch"):
+        st.rerun()
+    st.caption("Costs are at list price. Real spend on the free tier is $0.")
+    pending = dd.spillover_pending()
+    st.divider()
+    st.subheader("Offline log")
+    st.write(f"{pending} row(s) waiting in the spillover file")
+    if pending and st.button("Run backfill", key="backfill", width="stretch"):
+        with st.spinner("Moving rows into the database..."):
+            res = dd.run_async(run_backfill)
+        st.success(f"Backfill done: {res['new_rows']} new rows, {res['remaining']} remaining.")
+        st.rerun()
+
+# ---------- data ----------
+try:
+    df_all, teams, stale = dd.load_data()
+except Exception as e:
+    st.error(f"No data available: the database is unreachable and there is no cached snapshot yet. ({e!r})")
+    st.stop()
+
+st.title("AI Cost Control Platform")
+if stale:
+    st.warning(stale)
+df = dd.filter_window(df_all, WINDOWS[window_label])
+
+
+# ---------- live section: KPIs, charts, caps ----------
+@st.fragment(run_every="5s" if live else None)
+def live_section():
+    data, _teams, _ = (df_all, teams, None) if not live else dd.load_data()
+    d = dd.filter_window(data, WINDOWS[window_label])
+    k = dd.kpis(d)
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Spend (list price)", money(k["cost"]))
+    c2.metric("Completed requests", f"{k['requests']:,}")
+    c3.metric("Rejected by caps", f"{k['rejected']:,}")
+    c4.metric("Degraded replies", f"{k['degraded']:,}")
+
+    if d.empty:
+        st.info("No requests in this window yet. Run the simulator: python simulator/simulate.py --requests 100")
+        return
+    left, right = st.columns(2)
+    with left:
+        st.subheader("Spend by team")
+        st.plotly_chart(px.bar(dd.spend_by(d, "team"), x="team", y="cost_usd", labels={"cost_usd": "USD (list price)"}),
+                        width="stretch", key="chart_team")
+    with right:
+        st.subheader("Spend by model")
+        st.plotly_chart(px.bar(dd.spend_by(d, "model"), x="model", y="cost_usd", labels={"cost_usd": "USD (list price)"}),
+                        width="stretch", key="chart_model")
+    st.subheader("Spend over time")
+    ts = dd.time_series(d)
+    st.plotly_chart(px.area(ts, x="bucket", y="cost_usd", color="team", labels={"cost_usd": "USD (list price)", "bucket": ""}),
+                    width="stretch", key="chart_time")
+
+    st.subheader("Daily caps (UTC day)")
+    caps = dd.caps_table(data, _teams)
+    for _, r in caps.iterrows():
+        a, b, c = st.columns([2, 5, 3])
+        a.markdown(f"**{r['team']}**")
+        b.progress(min(1.0, r["pct_of_cap"]), text=f"{money(r['spent_today_usd'])} of {money(r['cap_usd'], 4)} ({r['pct_of_cap']:.0%})")
+        c.markdown(f"{r['status']}  |  {r['rejected_today']} rejected today")
+
+
+live_section()
+
+# ---------- recommendations ----------
+st.divider()
+st.header("Recommendations")
+cache_res, model_res = dd.load_results(dd.CACHE_RESULTS), dd.load_results(dd.MODEL_RESULTS)
+hl = dd.headline(df_all, cache_res, model_res)
+if hl and hl["workload_usd"] > 0:
+    st.success(f"**About {money(hl['monthly_usd'], 4)}/month off a {money(hl['workload_usd'])} workload: "
+               f"a {hl['pct']:.1f}% reduction**, traced request by request below.")
+    note = (f"Excludes {', '.join(hl['excluded'])} (its loop is stopped by the spending cap). "
+            "Monthly figure assumes the observed traffic repeats daily. Costs at list price.")
+    if hl["overlaps"]:
+        note += f" {hl['overlaps']} feature(s) flagged by both agents are counted once, at the larger saving."
+    st.caption(note)
+else:
+    st.info("Run the analyses below to see potential savings.")
+
+b1, b2, b3 = st.columns(3)
+if b1.button("Run Agent 1: repeated requests", key="run_cache", width="stretch"):
+    with st.spinner("Analyzing..."):
+        dd.run_async(run_cache_agent)
+    st.rerun()
+if b2.button("Run Agent 2: overkill models", key="run_model", width="stretch"):
+    with st.spinner("Analyzing..."):
+        dd.run_async(run_model_agent)
+    st.rerun()
+if b3.button("Run both", key="run_both", width="stretch"):
+    with st.spinner("Analyzing..."):
+        dd.run_async(run_cache_agent)
+        dd.run_async(run_model_agent)
+    st.rerun()
+
+tab1, tab2 = st.tabs(["Repeated requests (Agent 1)", "Overkill models (Agent 2)"])
+
+with tab1:
+    if not cache_res:
+        st.info("Agent 1 has not been run yet.")
+    else:
+        s = cache_res["summary"]
+        st.caption(f"Last run {cache_res['generated_at']} | {s['analyzed_requests']} requests analyzed | "
+                   f"{s['duplicate_groups']} repeated prompts | would save {money(s['savings_usd'])} ({s['savings_pct_of_workload']}% of all analyzed spend)")
+        for r in cache_res["recommendations"]:
+            tag = " (excluded from headline: stopped by its cap)" if r["team"] in dd.EXCLUDED_FROM_HEADLINE else ""
+            with st.container(border=True):
+                st.markdown(f"**#{r['rank']} {r['team']}**: \"{r['prompt_preview']}\" was sent **{r['occurrences']} times**{tag}")
+                st.write(f"Serving requests 2 to {r['occurrences']} from a cache would have saved **{money(r['savings_usd'])}** "
+                         f"(about {money(r['savings_monthly_usd'], 4)}/month). This prompt is {r['share_of_team_spend_pct']}% of the team's spend.")
+                with st.expander("Evidence"):
+                    ev = r["evidence"]
+                    st.write("The first request pays; these later identical requests would have been free:")
+                    st.dataframe(pd.DataFrame(ev["served_from_cache_instead"]), width="stretch", hide_index=True)
+                    st.caption(f"Paid request: {ev['paid_request']['id']} at {ev['paid_request']['at']}. "
+                               f"{ev['total_requests_in_group']} requests share prompt hash {r['prompt_hash']}.")
+                    st.caption(r["caveat"])
+
+with tab2:
+    if not model_res:
+        st.info("Agent 2 has not been run yet.")
+    else:
+        s = model_res["summary"]
+        st.caption(f"Last run {model_res['generated_at']} | {s['groups_flagged']} flagged | "
+                   f"{s['groups_already_cheapest']} already on the cheapest model | {s['groups_not_simple']} too complex to downgrade")
+        for r in model_res["recommendations"]:
+            with st.container(border=True):
+                st.markdown(f"**#{r['rank']} {r['team']} / {r['feature']}**: {r['current_model']} to {r['suggested_model']}")
+                st.write(f"{r['requests']} short requests (median {r['median_tokens_in']} tokens in, {r['median_tokens_out']} out) cost "
+                         f"{money(r['cost_now_usd'])} now and would cost {money(r['cost_on_suggested_usd'])} on the cheaper model: "
+                         f"**saves {money(r['savings_usd'])} ({r['savings_pct_of_group']}%)**, about {money(r['savings_monthly_usd'], 4)}/month.")
+                with st.expander("Evidence"):
+                    st.dataframe(pd.DataFrame(r["evidence"]["sample_requests"]), width="stretch", hide_index=True)
+                    p = r["prices_per_1m_tokens"]
+                    st.caption(f"List prices per 1M tokens (input/output): {r['current_model']} ${p['current']['input_per_m']}/${p['current']['output_per_m']}; "
+                               f"{r['suggested_model']} ${p['suggested']['input_per_m']}/${p['suggested']['output_per_m']}.")
+                    st.warning(r["caveat"])
+        for n in model_res.get("not_flagged", []):
+            st.caption(f"Not flagged: {n['team']} / {n['feature']} on {n['model']}: {n['reason']}")
+
+# ---------- price table ----------
+st.divider()
+with st.expander(f"Price table (USD per 1M tokens, list prices as of {PRICES_AS_OF})"):
+    st.dataframe(pd.DataFrame([{"model": m, "provider": p.provider, "input": p.input_per_m, "output": p.output_per_m,
+                                "tier": p.tier, "price status": "verified" if p.verified else "PLACEHOLDER"}
+                               for m, p in PRICES.items()]), width="stretch", hide_index=True)
+    st.caption("Hardcoded in gateway/pricing.py so every cost figure is inspectable. Free-tier usage is not billed.")
+st.caption(f"Page loaded {datetime.now(timezone.utc):%Y-%m-%d %H:%M:%S} UTC")
