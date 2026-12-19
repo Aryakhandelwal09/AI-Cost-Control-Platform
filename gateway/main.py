@@ -19,7 +19,6 @@ from pydantic import BaseModel, Field
 from .auth import Team, require_team
 from .caps import check_cap, seconds_until_reset, tracker
 from .config import settings
-from .dashboard_proxy import EMBED, close_proxy, install_proxy, start_dashboard, stop_dashboard
 from .db import dispose_engine
 from .errors import GatewayError, error_body
 from .logger import build_row, log_request, preview, prompt_hash
@@ -46,24 +45,16 @@ async def auto_backfill_loop():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    if EMBED:
-        start_dashboard()          # optional: Streamlit beside the gateway (not used on Render)
     task = asyncio.create_task(auto_backfill_loop()) if settings.auto_backfill_seconds > 0 else None
     yield
     if task:
         task.cancel()
-    if EMBED:
-        stop_dashboard()
-        await close_proxy()
     await dispose_engine()
 
 
 app = FastAPI(title="AI Cost Control Gateway", version="0.3.0", lifespan=lifespan)
 
 SUPPORTED_MODELS = sorted(m for m in PRICES if m != "mock")
-
-if EMBED:
-    install_proxy(app)   # serves the dashboard at /dashboard (deployment only)
 
 
 @app.exception_handler(GatewayError)
