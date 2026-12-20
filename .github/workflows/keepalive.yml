@@ -1,0 +1,13 @@
+# Pings the gateway every 10 minutes so Render's free service does not fall asleep (it sleeps after 15 idle minutes).
+name: Keep gateway awake
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ping /health
+        run: curl -fsS --retry 3 --retry-delay 20 --max-time 120 "https://ai-cost-control-platform.onrender.com/health"

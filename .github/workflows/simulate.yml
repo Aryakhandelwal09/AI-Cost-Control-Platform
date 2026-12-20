@@ -1,0 +1,26 @@
+# Generates the demo traffic once a day (real Groq/Gemini calls, paced under the free-tier limits).
+# Groq allows about 100 requests/day per model, and one run uses about 80, so keep this to ONE run per day.
+name: Daily traffic simulation
+on:
+  schedule:
+    - cron: "30 1 * * *"      # 01:30 UTC = 07:00 IST, just after the daily caps reset at 00:00 UTC
+  workflow_dispatch:           # optional: run it from the Actions tab at any time
+concurrency:
+  group: simulate
+  cancel-in-progress: false
+jobs:
+  simulate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      KEY_SUPPORT_BOT: ${{ secrets.KEY_SUPPORT_BOT }}
+      KEY_EMAIL_DRAFTER: ${{ secrets.KEY_EMAIL_DRAFTER }}
+      KEY_ROGUE_SCRIPT: ${{ secrets.KEY_ROGUE_SCRIPT }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install httpx==0.29.0 Faker==40.83.0
+      - name: Run simulator against the live gateway
+        run: python simulator/simulate.py --base https://ai-cost-control-platform.onrender.com --requests 50 --real

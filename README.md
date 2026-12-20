@@ -34,3 +34,9 @@ Gateway: Render free web service (Docker). Dashboard: Streamlit Community Cloud 
   if the service restarts while the database is still down. Acceptable at demo scale.
 - Auth is an API-key lookup only. The dashboard has no login. No output-quality verification of cheaper-model suggestions.
 - Exact/normalized-hash dedup only. Agents run on demand, not on a schedule.
+
+## Automation (nothing to run by hand)
+- Spilled log rows: the gateway retries them every 60 s.
+- Dashboard: live view refreshes every 5 s; both agents re-run themselves every 10 minutes.
+- Traffic: `.github/workflows/simulate.yml` runs the simulator daily (add the three team keys as GitHub secrets).
+- Warm-up: `.github/workflows/keepalive.yml` pings `/health` every 10 minutes.
