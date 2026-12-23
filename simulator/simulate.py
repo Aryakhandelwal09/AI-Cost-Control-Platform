@@ -212,8 +212,11 @@ async def main() -> None:
     ap.add_argument("--no-rogue", action="store_true", help="skip the rogue-script loop")
     ap.add_argument("--rpm", type=float, default=6, help="real mode: max requests/min per model (default 6)")
     ap.add_argument("--fast", action="store_true", help="no delay between requests")
-    ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--seed", type=int, default=None,
+                    help="default: a new seed every run, so each daily run sends different prompts")
     args = ap.parse_args()
+    if args.seed is None:
+        args.seed = int(time.time())          # a fixed seed would replay identical prompts every day
     base = args.base.rstrip("/")
 
     print(f"Contacting {base} (a sleeping free-tier service can take about a minute to wake)...")
