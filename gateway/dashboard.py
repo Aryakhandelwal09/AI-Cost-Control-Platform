@@ -12,6 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+import httpx  # noqa: E402
 import pandas as pd  # noqa: E402
 import plotly.express as px  # noqa: E402
 import streamlit as st  # noqa: E402
@@ -33,6 +34,10 @@ from gateway.pricing import PRICES, PRICES_AS_OF  # noqa: E402
 st.set_page_config(page_title="AI Cost Control", layout="wide")
 WINDOWS = {"Last hour": 1, "Last 24 hours": 24, "Last 7 days": 24 * 7, "All (30 days)": None}
 ANALYSIS_TTL_S = 600   # both agents re-run at most every 10 minutes, automatically
+HIDDEN_TEAMS = ("demo-visitor",)   # visitor prompts are never shown in the recommendation lists
+GATEWAY_URL = os.getenv("GATEWAY_URL", "https://ai-cost-control-platform.onrender.com").rstrip("/")
+DEMO_KEY = os.getenv("DEMO_API_KEY", "")   # kept in Streamlit secrets; visitors never see it
+MAX_SENDS_PER_SESSION = 5
 
 
 def money(x: float, places: int = 6) -> str:
@@ -72,6 +77,57 @@ except Exception as e:
 st.title("AI Cost Control Platform")
 if stale:
     st.warning(stale)
+
+with st.expander("How to explore this demo (30 seconds)", expanded=True):
+    st.markdown(
+        "Every AI request passes through one gateway that checks the team's key, enforces a **daily spending cap**, "
+        "calls the AI provider (with fallbacks) and records the cost. This page reads those records.\n\n"
+        "1. **Try it yourself** below: send a prompt through the real gateway.\n"
+        "2. Watch **Spend by team** and **Daily caps** update by themselves (the `demo-visitor` team is you).\n"
+        "3. Keep sending: once the shared daily demo budget is used, the gateway **rejects** requests. That is the cap working.\n"
+        "4. Scroll to **Recommendations**: two agents find repeated prompts and over-powered models, with the evidence.")
+
+
+def try_it_section():
+    st.subheader("Try it yourself")
+    if not DEMO_KEY:
+        st.info("The live demo is not configured on this deployment.")
+        return
+    sends = st.session_state.get("sends", 0)
+    st.caption(f"Your prompt goes through the real gateway as team 'demo-visitor' (a small shared daily budget). "
+               f"Max {MAX_SENDS_PER_SESSION} requests per visit. Please don't enter personal information.")
+    with st.form("try_it"):
+        prompt = st.text_area("Prompt", value="Explain what an API gateway is in one sentence.", max_chars=300, height=80)
+        go = st.form_submit_button("Send through the gateway", disabled=sends >= MAX_SENDS_PER_SESSION)
+    if sends >= MAX_SENDS_PER_SESSION:
+        st.caption("You've used your demo requests for this visit. Reload the page to start a new visit.")
+    if go and prompt.strip():
+        st.session_state["sends"] = sends + 1
+        with st.spinner("Sending... (if the free server was asleep this can take about a minute)"):
+            try:
+                r = httpx.post(f"{GATEWAY_URL}/v1/chat/completions", timeout=150,
+                               json={"messages": [{"role": "user", "content": prompt.strip()}], "max_tokens": 300},
+                               headers={"Authorization": f"Bearer {DEMO_KEY}", "X-Feature": "visitor-demo"})
+            except httpx.HTTPError:
+                st.error("Could not reach the gateway. The free server may still be waking up: try again in a minute.")
+                return
+        if r.status_code == 200:
+            h = r.headers
+            text = (r.json()["choices"][0]["message"].get("content") or "").strip()
+            st.success(text or "(The model used its whole token budget thinking. Try a shorter question.)")
+            st.caption(f"Team {h.get('x-gateway-team')} | model {h.get('x-gateway-model')} | provider {h.get('x-gateway-provider')} | "
+                       f"cost at list price ${h.get('x-gateway-cost-usd')} | {h.get('x-gateway-latency-ms')} ms | "
+                       f"degraded: {h.get('x-gateway-degraded')}. Your request now appears in the charts below.")
+        elif r.status_code == 429:
+            st.warning("Today's shared demo budget is used up. This is the **spending cap working**: the gateway rejected "
+                       "the request without calling any provider, at zero cost. It resets at 00:00 UTC.")
+        elif r.status_code in (401, 503):
+            st.error("The gateway could not verify the demo key right now. Please try again shortly.")
+        else:
+            st.error(f"Unexpected response ({r.status_code}).")
+
+
+try_it_section()
 
 
 # ---------- live section: KPIs, charts, caps ----------
@@ -125,7 +181,10 @@ def recommendations_section():
     except Exception:
         data = df_all
     res = run_analyses()
-    cache_res, model_res = res.get("cache"), res.get("model")
+    def visible(x):
+        return None if x is None else {**x, "recommendations": [r for r in x["recommendations"] if r["team"] not in HIDDEN_TEAMS]}
+
+    cache_res, model_res = visible(res.get("cache")), visible(res.get("model"))
     if cache_res is None and model_res is None:
         st.info("Analysis is not available right now (database unreachable). It retries automatically.")
         return
@@ -135,7 +194,7 @@ def recommendations_section():
     if hl and hl["workload_usd"] > 0:
         st.success(f"**About {money(hl['monthly_usd'], 4)}/month off a {money(hl['workload_usd'])} workload: "
                    f"a {hl['pct']:.1f}% reduction**, traced request by request below.")
-        note = (f"Excludes {', '.join(hl['excluded'])} (its loop is stopped by the spending cap). "
+        note = ("Excludes rogue-script (its loop is stopped by the spending cap) and demo-visitor (shared visitor demo traffic). "
                 "Monthly figure assumes the observed traffic repeats daily. Costs at list price.")
         if hl["overlaps"]:
             note += f" {hl['overlaps']} feature(s) flagged by both agents are counted once, at the larger saving."

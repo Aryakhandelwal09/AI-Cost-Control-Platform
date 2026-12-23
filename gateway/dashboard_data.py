@@ -20,7 +20,7 @@ TEAMS_SNAPSHOT = SNAPSHOT.with_name("last_teams.json")
 CACHE_RESULTS = ROOT / "cache" / "cache_recommendations.json"
 MODEL_RESULTS = ROOT / "cache" / "model_recommendations.json"
 FETCH_DAYS = 30
-EXCLUDED_FROM_HEADLINE = ("rogue-script",)   # its loop is stopped by the cap, so caching it is not a saving
+EXCLUDED_FROM_HEADLINE = ("rogue-script", "demo-visitor")   # rogue loop is stopped by its cap; visitor traffic is not real workload
 COLUMNS = ["id", "created_at", "team", "feature", "model", "prompt_tokens", "completion_tokens",
            "latency_ms", "cost_usd", "prompt_hash", "prompt_preview", "rejected", "degraded"]
 
