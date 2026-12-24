@@ -151,3 +151,26 @@ def spillover_pending() -> int:
         if p.exists():
             n += sum(1 for ln in p.read_text(encoding="utf-8").splitlines() if ln.strip())
     return n
+
+
+def reset_countdown(seconds: int | None = None) -> str:
+    """Time until the daily caps reset (00:00 UTC), e.g. '5h 12m'."""
+    if seconds is None:
+        now = datetime.now(timezone.utc)
+        seconds = int((now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1) - now).total_seconds())
+    h, m = divmod(max(0, seconds) // 60, 60)
+    return f"{h}h {m}m"
+
+
+def recent_requests(df: pd.DataFrame, n: int = 10) -> pd.DataFrame:
+    """The last n requests, newest first. Never includes prompt text."""
+    cols = ["time (UTC)", "team", "feature", "model", "tokens", "cost (list price)", "status"]
+    if df.empty:
+        return pd.DataFrame(columns=cols)
+    r = df.sort_values("created_at", ascending=False).head(n)
+    status = ["rejected by cap" if rej else "fallback reply" if deg else "ok" for rej, deg in zip(r["rejected"], r["degraded"])]
+    return pd.DataFrame({
+        "time (UTC)": r["created_at"].dt.strftime("%Y-%m-%d %H:%M:%S"), "team": r["team"].values,
+        "feature": r["feature"].fillna("").values, "model": r["model"].values,
+        "tokens": (r["prompt_tokens"] + r["completion_tokens"]).values,
+        "cost (list price)": [f"${v:.6f}" for v in r["cost_usd"]], "status": status})
