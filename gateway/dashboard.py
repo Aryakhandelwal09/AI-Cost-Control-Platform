@@ -38,6 +38,12 @@ HIDDEN_TEAMS = ("demo-visitor",)   # visitor prompts are never shown in the reco
 GATEWAY_URL = os.getenv("GATEWAY_URL", "https://ai-cost-control-platform.onrender.com").rstrip("/")
 DEMO_KEY = os.getenv("DEMO_API_KEY", "")   # kept in Streamlit secrets; visitors never see it
 MAX_SENDS_PER_SESSION = 5
+SAMPLE_PROMPTS = {   # short on purpose: cheap to run, and each shows something different
+    "Simple question": "Explain what an API gateway is in one sentence.",
+    "Support FAQ": "How do I reset my password?",
+    "Cost advice": "Give me two tips to reduce my cloud costs.",
+    "Short email": "Write a two-line thank-you email to a recruiter.",
+}
 
 
 def money(x: float, places: int = 6) -> str:
@@ -96,9 +102,16 @@ def try_it_section():
     sends = st.session_state.get("sends", 0)
     st.caption(f"Your prompt goes through the real gateway as team 'demo-visitor' (a small shared daily budget). "
                f"Max {MAX_SENDS_PER_SESSION} requests per visit. Please don't enter personal information.")
+    if "prompt_text" not in st.session_state:
+        st.session_state["prompt_text"] = next(iter(SAMPLE_PROMPTS.values()))
+    st.markdown("**Pick a sample prompt, or write your own:**")
+    for col, (label, text) in zip(st.columns(len(SAMPLE_PROMPTS)), SAMPLE_PROMPTS.items()):
+        col.button(label, key=f"sample_{label}", width="stretch",
+                   on_click=lambda t=text: st.session_state.update(prompt_text=t))
     with st.form("try_it"):
-        prompt = st.text_area("Prompt", value="Explain what an API gateway is in one sentence.", max_chars=300, height=80)
+        prompt = st.text_area("Prompt", key="prompt_text", max_chars=300, height=80)
         go = st.form_submit_button("Send through the gateway", disabled=sends >= MAX_SENDS_PER_SESSION)
+    st.caption("Tip: send the same prompt a few times and watch the spend rise below. Keep going to see the spending cap reject requests.")
     if sends >= MAX_SENDS_PER_SESSION:
         st.caption("You've used your demo requests for this visit. Reload the page to start a new visit.")
     if go and prompt.strip():
