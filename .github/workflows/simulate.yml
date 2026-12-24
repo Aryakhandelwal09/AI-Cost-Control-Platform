@@ -23,4 +23,4 @@ jobs:
           python-version: "3.12"
       - run: pip install httpx==0.29.0 Faker==40.83.0
       - name: Run simulator against the live gateway
-        run: python simulator/simulate.py --base https://ai-cost-control-platform.onrender.com --requests 50 --real
+        run: python simulator/simulate.py --base https://ai-cost-control-platform.onrender.com --requests 40 --real
