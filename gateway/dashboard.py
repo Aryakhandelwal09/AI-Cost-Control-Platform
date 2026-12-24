@@ -6,6 +6,7 @@ All dollar figures are cost at LIST price; real spend on the free tier is $0.
 """
 import os
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -29,7 +30,6 @@ except Exception:
 from agents.cache_agent import run_cache_agent  # noqa: E402
 from agents.model_agent import run_model_agent  # noqa: E402
 from gateway import dashboard_data as dd  # noqa: E402
-from gateway.pricing import PRICES, PRICES_AS_OF  # noqa: E402
 
 st.set_page_config(page_title="AI Cost Control", layout="wide")
 WINDOWS = {"Last hour": 1, "Last 24 hours": 24, "Last 7 days": 24 * 7, "All (30 days)": None}
@@ -93,6 +93,28 @@ with st.expander("How to explore this demo (30 seconds)", expanded=True):
         "3. Keep sending: once the shared daily demo budget is used, the gateway **rejects** requests. That is the cap working.\n"
         "4. Scroll to **Recommendations**: two agents find repeated prompts and over-powered models, with the evidence.")
 
+with st.expander("Glossary"):
+    st.markdown(
+        "- **List price:** the provider's published price per token. The project runs on free tiers, so real spend is $0; "
+        "list price shows what the same traffic would cost on a paid plan.\n"
+        "- **Daily cap:** the most a team may spend per UTC day. After that the gateway rejects its requests at no cost.\n"
+        "- **Degraded reply:** an answer from the offline fallback, used when the AI providers fail.\n"
+        "- **Cacheable (repeated) prompt:** the same question sent 3 or more times. Only the first needs a paid call.\n"
+        "- **Overkill model:** an expensive model doing a short, simple job a cheaper one could do.\n"
+        "- **Saving:** always a cost estimate. Whether the cheaper model answers as well is not verified.")
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def gateway_status() -> dict:
+    t0 = time.monotonic()
+    try:
+        r = httpx.get(f"{GATEWAY_URL}/health", timeout=4)
+        r.raise_for_status()
+        info = r.json()
+        return {"up": True, "ms": int((time.monotonic() - t0) * 1000), "mock": info.get("mock_llm"), "chain": info.get("provider_chain", [])}
+    except Exception:
+        return {"up": False}
+
 
 def try_it_section():
     st.subheader("Try it yourself")
@@ -100,6 +122,13 @@ def try_it_section():
         st.info("The live demo is not configured on this deployment.")
         return
     sends = st.session_state.get("sends", 0)
+    stt = gateway_status()
+    if stt["up"]:
+        st.caption(f"Gateway status: awake ({stt['ms']} ms). Providers: {' > '.join(stt['chain'])}"
+                   + (" (offline mock mode)" if stt["mock"] else ""))
+    else:
+        st.caption("Gateway status: waking up. It runs on a free server that sleeps when idle, so your first send "
+                   "can take about a minute.")
     st.caption(f"Your prompt goes through the real gateway as team 'demo-visitor' (a small shared daily budget). "
                f"Max {MAX_SENDS_PER_SESSION} requests per visit. Please don't enter personal information.")
     if "prompt_text" not in st.session_state:
@@ -132,8 +161,14 @@ def try_it_section():
                        f"cost at list price ${h.get('x-gateway-cost-usd')} | {h.get('x-gateway-latency-ms')} ms | "
                        f"degraded: {h.get('x-gateway-degraded')}. Your request now appears in the charts below.")
         elif r.status_code == 429:
-            st.warning("Today's shared demo budget is used up. This is the **spending cap working**: the gateway rejected "
-                       "the request without calling any provider, at zero cost. It resets at 00:00 UTC.")
+            try:
+                detail = r.json()["error"]["message"]
+            except Exception:
+                detail = "Daily spending cap reached."
+            wait = dd.reset_countdown(int(r.headers.get("retry-after", 0)) or None)
+            st.warning(f"**Rejected: the spending cap is working.**  \nThe gateway said: \"{detail}\"  \n"
+                       f"It refused this request before calling any provider, so it cost nothing. "
+                       f"The shared demo budget resets in {wait}.")
         elif r.status_code in (401, 503):
             st.error("The gateway could not verify the demo key right now. Please try again shortly.")
         else:
@@ -150,10 +185,13 @@ def live_section():
     d = dd.filter_window(data, WINDOWS[window_label])
     k = dd.kpis(d)
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Spend (list price)", money(k["cost"]))
-    c2.metric("Completed requests", f"{k['requests']:,}")
-    c3.metric("Rejected by caps", f"{k['rejected']:,}")
-    c4.metric("Degraded replies", f"{k['degraded']:,}")
+    c1.metric("Spend (list price)", money(k["cost"]),
+              help="What these requests would cost at the providers' published prices. Real spend on the free tier is $0.")
+    c2.metric("Completed requests", f"{k['requests']:,}", help="Requests the gateway answered.")
+    c3.metric("Rejected by caps", f"{k['rejected']:,}",
+              help="Requests stopped because the team had used its daily spending cap. They cost nothing.")
+    c4.metric("Degraded replies", f"{k['degraded']:,}",
+              help="Answers from the offline fallback because the AI providers were unavailable.")
 
     if d.empty:
         st.info("No requests in this window yet. The daily simulation run will fill this in.")
@@ -173,12 +211,17 @@ def live_section():
                     width="stretch", key="chart_time")
 
     st.subheader("Daily caps (UTC day)")
+    st.caption(f"Caps reset in {dd.reset_countdown()} (at 00:00 UTC).")
     caps = dd.caps_table(data, _teams)
     for _, r in caps.iterrows():
         a, b, c = st.columns([2, 5, 3])
         a.markdown(f"**{r['team']}**")
         b.progress(min(1.0, r["pct_of_cap"]), text=f"{money(r['spent_today_usd'])} of {money(r['cap_usd'], 4)} ({r['pct_of_cap']:.0%})")
         c.markdown(f"{r['status']}  |  {r['rejected_today']} rejected today")
+
+    st.subheader("Recent requests")
+    st.caption("The latest requests the gateway handled (prompt text is never shown here).")
+    st.dataframe(dd.recent_requests(d), width="stretch", hide_index=True)
 
 
 live_section()
@@ -261,11 +304,5 @@ def recommendations_section():
 
 recommendations_section()
 
-# ---------- price table ----------
 st.divider()
-with st.expander(f"Price table (USD per 1M tokens, list prices as of {PRICES_AS_OF})"):
-    st.dataframe(pd.DataFrame([{"model": m, "provider": p.provider, "input": p.input_per_m, "output": p.output_per_m,
-                                "tier": p.tier, "price status": "verified" if p.verified else "PLACEHOLDER"}
-                               for m, p in PRICES.items()]), width="stretch", hide_index=True)
-    st.caption("Hardcoded in gateway/pricing.py so every cost figure is inspectable. Free-tier usage is not billed.")
 st.caption(f"Page loaded {datetime.now(timezone.utc):%Y-%m-%d %H:%M:%S} UTC")
