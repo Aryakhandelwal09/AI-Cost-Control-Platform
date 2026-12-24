@@ -50,6 +50,12 @@ def money(x: float, places: int = 6) -> str:
     return f"${x:,.{places}f}"
 
 
+@st.cache_data(ttl=5, show_spinner=False)
+def cached_load():
+    """One database read shared by every open tab, refreshed at most every 5 seconds."""
+    return dd.load_data()
+
+
 @st.cache_data(ttl=ANALYSIS_TTL_S, show_spinner="Analyzing requests...")
 def run_analyses() -> dict:
     """Runs both agents (read-only) and caches the result; the cache expires on its own."""
@@ -75,7 +81,7 @@ with st.sidebar:
 
 # ---------- data ----------
 try:
-    df_all, teams, stale = dd.load_data()
+    df_all, teams, stale = cached_load()
 except Exception as e:
     st.error(f"No data available: the database is unreachable and there is no cached snapshot yet. ({e!r})")
     st.stop()
@@ -156,10 +162,21 @@ def try_it_section():
         if r.status_code == 200:
             h = r.headers
             text = (r.json()["choices"][0]["message"].get("content") or "").strip()
-            st.success(text or "(The model used its whole token budget thinking. Try a shorter question.)")
+            degraded = h.get("x-gateway-degraded") == "true"
+            if degraded:
+                st.warning(f"Fallback reply (not from a real AI model):  \n{text}")
+            else:
+                st.success(text or "(The model used its whole token budget thinking. Try a shorter question.)")
             st.caption(f"Team {h.get('x-gateway-team')} | model {h.get('x-gateway-model')} | provider {h.get('x-gateway-provider')} | "
                        f"cost at list price ${h.get('x-gateway-cost-usd')} | {h.get('x-gateway-latency-ms')} ms | "
                        f"degraded: {h.get('x-gateway-degraded')}. Your request now appears in the charts below.")
+            if degraded:
+                st.info("Every AI provider was unavailable (or out of free quota) just now, so the gateway answered from its "
+                        "**offline fallback**: a canned reply at zero cost, flagged as degraded. This is the fallback chain "
+                        "doing its job, not a bug. Try again in a little while for a real answer.")
+            elif h.get("x-gateway-provider") == "gemini":
+                st.info("The main provider (Groq) was unavailable or rate-limited, so the gateway **switched to its backup "
+                        "provider (Gemini)** automatically. Your answer is real.")
         elif r.status_code == 429:
             try:
                 detail = r.json()["error"]["message"]
@@ -181,7 +198,7 @@ try_it_section()
 # ---------- live section: KPIs, charts, caps ----------
 @st.fragment(run_every="5s" if live else None)
 def live_section():
-    data, _teams, _ = (df_all, teams, None) if not live else dd.load_data()
+    data, _teams, _ = (df_all, teams, None) if not live else cached_load()
     d = dd.filter_window(data, WINDOWS[window_label])
     k = dd.kpis(d)
     c1, c2, c3, c4 = st.columns(4)
@@ -233,7 +250,7 @@ def recommendations_section():
     st.divider()
     st.header("Recommendations")
     try:
-        data, _t, _s = dd.load_data()
+        data, _t, _s = cached_load()
     except Exception:
         data = df_all
     res = run_analyses()
