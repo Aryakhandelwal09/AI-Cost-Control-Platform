@@ -1,4 +1,6 @@
-# AI Cost Control Platform (MVP)
+# CostGate
+
+*AI cost control platform (MVP)*
 
 A gateway that every AI request passes through: it authenticates, enforces per-team daily spending
 caps, forwards to Groq, then Gemini, then a mock fallback, and logs cost. Two agents and a dashboard

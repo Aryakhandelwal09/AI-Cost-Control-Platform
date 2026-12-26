@@ -52,7 +52,7 @@ async def lifespan(app: FastAPI):
     await dispose_engine()
 
 
-app = FastAPI(title="AI Cost Control Gateway", version="0.3.0", lifespan=lifespan)
+app = FastAPI(title="CostGate Gateway", version="0.3.0", lifespan=lifespan)
 
 SUPPORTED_MODELS = sorted(m for m in PRICES if m != "mock")
 
