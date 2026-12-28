@@ -51,11 +51,11 @@ SAMPLE_PROMPTS = {   # short on purpose: cheap to run, and each shows something 
     "Cost advice": "Give me two tips to reduce my cloud costs.",
     "Short email": "Write a two-line thank-you email to a recruiter.",
 }
-TEAM_COLORS = {"support-bot": "#F2491E", "email-drafter": "#FFD02B", "rogue-script": "#F5F2EE",
-               "sales-bot": "#3ECF8E", "demo-visitor": "#6BD0FF"}
-MODEL_COLORS = {"openai/gpt-oss-20b": "#F2491E", "openai/gpt-oss-120b": "#FFD02B", "mock": "#8A8A8A"}
-SPARE_COLORS = ["#6BD0FF", "#FF8FD1", "#C7E66B", "#B89CFF"]
-STATUS_COLORS = {"OK": "#3ECF8E", "Near cap": "#FFD02B", "CAP REACHED": "#FF4D4D"}
+TEAM_COLORS = {"support-bot": "#2FB8AC", "email-drafter": "#7FDAD0", "rogue-script": "#F2491E",
+               "sales-bot": "#BDB8AE", "demo-visitor": "#EDE8DE"}
+MODEL_COLORS = {"openai/gpt-oss-20b": "#2FB8AC", "openai/gpt-oss-120b": "#F2491E", "mock": "#8A857D"}
+SPARE_COLORS = ["#7FDAD0", "#BDB8AE", "#8A857D", "#EDE8DE"]
+STATUS_COLORS = {"OK": "#2FB8AC", "Near cap": "#EDE8DE", "CAP REACHED": "#F2491E"}
 
 
 def team_color(name: str) -> str:
@@ -80,8 +80,8 @@ def dot(color: str, pulse: bool = False) -> str:
 
 
 def pill(text: str, dot_color: str | None = None, pulse: bool = False) -> str:
-    return ('<span style="display:inline-block;border:1px solid #3a3a3a;border-radius:999px;padding:3px 12px;'
-            f'font-size:13px;color:#d8d4cf;margin:0 8px 6px 0">{dot(dot_color, pulse) if dot_color else ""}{esc(text)}</span>')
+    return ('<span style="display:inline-block;border:1px solid #2C2A27;border-radius:999px;padding:3px 12px;'
+            f'font-size:13px;color:#BDB8AE;margin:0 8px 6px 0">{dot(dot_color, pulse) if dot_color else ""}{esc(text)}</span>')
 
 
 def tag(text: str) -> None:
@@ -89,7 +89,7 @@ def tag(text: str) -> None:
 
 
 def bar(pct: float, color: str) -> str:
-    return ('<div style="height:10px;background:#2a2a2a;border-radius:6px;overflow:hidden;flex:1;min-width:120px">'
+    return ('<div style="height:10px;background:#2C2A27;border-radius:6px;overflow:hidden;flex:1;min-width:120px">'
             f'<div style="width:{max(0, min(100, pct)):.0f}%;height:100%;background:{color};border-radius:6px"></div></div>')
 
 
@@ -97,12 +97,17 @@ def bar(pct: float, color: str) -> str:
 st.html("""<style>
 @keyframes cgFade{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 @keyframes cgTravel{0%{left:18px;opacity:0}10%{opacity:1}90%{opacity:1}100%{left:calc(100% - 30px);opacity:0}}
-@keyframes cgPulse{0%,100%{box-shadow:0 0 0 0 rgba(62,207,142,.6)}70%{box-shadow:0 0 0 8px rgba(62,207,142,0)}}
+@keyframes cgPulse{0%,100%{box-shadow:0 0 0 0 rgba(47,184,172,.6)}70%{box-shadow:0 0 0 8px rgba(47,184,172,0)}}
 @keyframes cgGlow{0%,100%{box-shadow:0 0 0 rgba(242,73,30,0)}50%{box-shadow:0 0 22px rgba(242,73,30,.38)}}
 .cg-fade{animation:cgFade .6s ease-out both}
 .cg-step{animation:cgFade .5s ease-out both}
 .cg-travel{animation:cgTravel 4.5s linear infinite}
 .cg-pulse{animation:cgPulse 1.8s ease-out infinite}
+[role="tab"][aria-selected="true"]{color:#7DD3FC !important}
+[data-baseweb="tab-highlight"]{background-color:#7DD3FC !important}
+button[data-testid^="stBaseButton"]:hover,button[data-testid^="stBaseButton"]:focus-visible{border-color:#7DD3FC !important;color:#7DD3FC !important}
+.stFormSubmitButton button:hover{background:#7DD3FC !important;border-color:#7DD3FC !important;color:#0B0B0B !important}
+.st-key-sample_selected button{border-color:#7DD3FC !important;color:#7DD3FC !important;background:rgba(125,211,252,.12) !important}
 .st-key-kpi_savings{border-color:#F2491E !important;animation:cgGlow 3.4s ease-in-out infinite}
 .st-key-try_panel{border:1px solid #F2491E !important;animation:cgGlow 4.2s ease-in-out infinite}
 div[data-testid="stVerticalBlockBorderWrapper"]{transition:box-shadow .25s ease}
@@ -114,27 +119,27 @@ div[data-testid="stVerticalBlockBorderWrapper"]:hover{box-shadow:0 8px 24px rgba
 def hero() -> None:
     nodes = ["App", "Key check", "Spend cap", "AI provider", "Cost log"]
     nodes_html = "".join(
-        '<div style="text-align:center;width:84px"><div style="width:36px;height:36px;border-radius:50%;background:#161616;'
+        '<div style="text-align:center;width:84px"><div style="width:36px;height:36px;border-radius:50%;background:#1C1C1C;'
         f'border:2px solid #F2491E;display:flex;align-items:center;justify-content:center;margin:0 auto;font-weight:700">{i + 1}</div>'
-        f'<div style="font-size:12px;color:#c9c5c0;margin-top:8px">{esc(n)}</div></div>' for i, n in enumerate(nodes))
+        f'<div style="font-size:12px;color:#BDB8AE;margin-top:8px">{esc(n)}</div></div>' for i, n in enumerate(nodes))
     pillars = [("CONTROLS", "Daily caps stop runaway spend."), ("SURVIVES", "Groq, then Gemini, then an offline fallback."),
                ("RECORDS", "Every request costed and logged."), ("OPTIMIZES", "Agents find repeated prompts and overkill models.")]
     pillars_html = "".join(
         '<div style="flex:1;min-width:150px"><div style="font-size:11px;letter-spacing:.12em;font-weight:700;color:#F2491E">'
-        f'{t}</div><div style="font-size:14px;color:#d8d4cf;margin-top:2px">{esc(d)}</div></div>' for t, d in pillars)
+        f'{t}</div><div style="font-size:14px;color:#BDB8AE;margin-top:2px">{esc(d)}</div></div>' for t, d in pillars)
     st.html(
-        '<div class="cg-fade" style="background:linear-gradient(135deg,#1c1c1c,#0B0B0B);border:1px solid #2a2a2a;border-radius:16px;padding:26px 32px">'
+        '<div class="cg-fade" style="background:linear-gradient(135deg,#1C1C1C,#0B0B0B);border:1px solid #2C2A27;border-radius:16px;padding:26px 32px">'
         '<div style="display:flex;gap:32px;flex-wrap:wrap;align-items:center;justify-content:space-between">'
         '<div style="max-width:520px"><div style="font-size:13px;letter-spacing:.1em;text-transform:uppercase;color:#F2491E;font-weight:700">AI spend control</div>'
-        '<div style="font-size:34px;font-weight:800;line-height:1.12;margin:6px 0 10px;color:#F5F2EE">Every AI request passes through '
+        '<div style="font-size:34px;font-weight:800;line-height:1.12;margin:6px 0 10px;color:#EDE8DE">Every AI request passes through '
         '<span style="color:#F2491E">one gate</span>.</div>'
-        '<div style="color:#c9c5c0;font-size:16px;line-height:1.5">CostGate caps what each team can spend, keeps answering when providers fail, '
+        '<div style="color:#BDB8AE;font-size:16px;line-height:1.5">CostGate caps what each team can spend, keeps answering when providers fail, '
         'and finds the waste. Send a request in the panel on the right and watch it happen.</div></div>'
         '<div style="flex:1;min-width:380px;max-width:560px"><div style="position:relative;padding-top:6px">'
-        '<div style="position:absolute;top:24px;left:18px;right:18px;height:2px;background:#333"></div>'
-        '<div class="cg-travel" style="position:absolute;top:19px;left:18px;width:12px;height:12px;border-radius:50%;background:#FFD02B;box-shadow:0 0 12px #F2491E"></div>'
+        '<div style="position:absolute;top:24px;left:18px;right:18px;height:2px;background:#2C2A27"></div>'
+        '<div class="cg-travel" style="position:absolute;top:19px;left:18px;width:12px;height:12px;border-radius:50%;background:#EDE8DE;box-shadow:0 0 12px #F2491E"></div>'
         f'<div style="display:flex;justify-content:space-between;position:relative">{nodes_html}</div></div></div></div>'
-        f'<div style="display:flex;gap:24px;flex-wrap:wrap;margin-top:22px;border-top:1px solid #2a2a2a;padding-top:16px">{pillars_html}</div></div>')
+        f'<div style="display:flex;gap:24px;flex-wrap:wrap;margin-top:22px;border-top:1px solid #2C2A27;padding-top:16px">{pillars_html}</div></div>')
 
 
 @st.cache_data(ttl=5, show_spinner=False)
@@ -176,8 +181,8 @@ def visible(x):
 
 def style_fig(fig, height=260):
     fig.update_layout(height=height, margin=dict(l=8, r=8, t=8, b=8), paper_bgcolor="rgba(0,0,0,0)",
-                      plot_bgcolor="rgba(0,0,0,0)", font_color="#cfcfcf", showlegend=False,
-                      yaxis=dict(title="USD (list price)", gridcolor="#2a2a2a"), xaxis=dict(title=""))
+                      plot_bgcolor="rgba(0,0,0,0)", font_color="#BDB8AE", showlegend=False,
+                      yaxis=dict(title="USD (list price)", gridcolor="#2C2A27"), xaxis=dict(title=""))
     return fig
 
 
@@ -209,8 +214,8 @@ st.title("CostGate")
 st.caption("AI cost control: every AI request passes through one gateway that checks the team's key, enforces a daily cap, "
            "calls the AI provider (with fallbacks) and records the cost.")
 _stt = gateway_status()
-st.html(pill("Gateway awake" if _stt["up"] else "Gateway waking up", "#3ECF8E" if _stt["up"] else "#FFD02B", pulse=bool(_stt["up"]))
-        + (pill("Live view on", "#3ECF8E", pulse=True) if live else "") + pill("Free-tier demo") + pill("Costs at list price"))
+st.html(pill("Gateway awake" if _stt["up"] else "Gateway waking up", "#2FB8AC" if _stt["up"] else "#EDE8DE", pulse=bool(_stt["up"]))
+        + (pill("Live view on", "#2FB8AC", pulse=True) if live else "") + pill("Free-tier demo") + pill("Costs at list price"))
 if stale:
     st.warning(stale)
 hero()
@@ -278,8 +283,8 @@ def overview():
         fig = px.area(ts, x="bucket", y="cost_usd", color="team", labels={"cost_usd": "USD (list price)", "bucket": ""},
                       color_discrete_map={t: team_color(t) for t in ts["team"].unique()})
         fig.update_layout(height=280, margin=dict(l=8, r=8, t=8, b=8), paper_bgcolor="rgba(0,0,0,0)",
-                          plot_bgcolor="rgba(0,0,0,0)", font_color="#cfcfcf", legend_title_text="")
-        fig.update_yaxes(gridcolor="#2a2a2a")
+                          plot_bgcolor="rgba(0,0,0,0)", font_color="#BDB8AE", legend_title_text="")
+        fig.update_yaxes(gridcolor="#2C2A27")
         st.plotly_chart(fig, width="stretch", key="chart_time")
 
     with st.container(border=True):
@@ -294,7 +299,7 @@ def overview():
                 f'{bar(r["pct_of_cap"] * 100, col)}'
                 f'<span style="font-size:13px;min-width:200px">{money(r["spent_today_usd"])} of {money(r["cap_usd"], 4)} ({r["pct_of_cap"]:.0%})</span>'
                 f'<span style="color:{col};font-weight:600;font-size:13px;min-width:100px">{esc(r["status"])}</span>'
-                f'<span style="font-size:13px;color:#a8a8a8">{int(r["rejected_today"])} rejected today</span></div>')
+                f'<span style="font-size:13px;color:#A8A39A">{int(r["rejected_today"])} rejected today</span></div>')
 
     with st.container(border=True):
         st.subheader("Recent requests")
@@ -422,8 +427,8 @@ def demo_budget_gauge(data, _teams):
     pct = min(100.0, r["pct_of_cap"] * 100)
     col = STATUS_COLORS[r["status"]]
     fig = go.Figure(go.Indicator(mode="gauge+number", value=pct, number={"suffix": "%", "font": {"size": 30}},
-                                 gauge={"axis": {"range": [0, 100]}, "bar": {"color": col}, "bgcolor": "#2a2a2a", "borderwidth": 0}))
-    fig.update_layout(height=170, margin=dict(l=20, r=20, t=10, b=0), paper_bgcolor="rgba(0,0,0,0)", font_color="#cfcfcf")
+                                 gauge={"axis": {"range": [0, 100]}, "bar": {"color": col}, "bgcolor": "#2C2A27", "borderwidth": 0}))
+    fig.update_layout(height=170, margin=dict(l=20, r=20, t=10, b=0), paper_bgcolor="rgba(0,0,0,0)", font_color="#BDB8AE")
     st.plotly_chart(fig, width="stretch", key="demo_gauge")
     left = requests_left(data, row)
     msg = f"Shared demo budget used today: {money(r['spent_today_usd'])} of {money(r['cap_usd'], 4)} (resets in {dd.reset_countdown()})."
@@ -437,7 +442,7 @@ def journey_html(steps) -> str:
         f'<div class="cg-step" style="animation-delay:{i * 0.25}s;display:flex;gap:12px;margin:10px 0">'
         f'<span style="flex:none;width:26px;height:26px;border-radius:50%;background:#F2491E;color:#0B0B0B;font-weight:700;'
         f'display:flex;align-items:center;justify-content:center;font-size:13px">{i + 1}</span>'
-        f'<div><div style="font-weight:600">{esc(t)}</div><div style="color:#a8a8a8;font-size:13px">{esc(d)}</div></div></div>'
+        f'<div><div style="font-weight:600">{esc(t)}</div><div style="color:#A8A39A;font-size:13px">{esc(d)}</div></div></div>'
         for i, (t, d) in enumerate(steps))
     return f'<div>{rows}</div>'
 
@@ -495,8 +500,9 @@ def try_it_section():
         if "prompt_text" not in st.session_state:
             st.session_state["prompt_text"] = next(iter(SAMPLE_PROMPTS.values()))
         for (label, text), col in zip(SAMPLE_PROMPTS.items(), st.columns(2) * 2):
-            col.button(label, key=f"sample_{label}", width="stretch",
-                       on_click=lambda t=text: st.session_state.update(prompt_text=t))
+            holder = col.container(key="sample_selected") if text == st.session_state["prompt_text"] else col.container()
+            holder.button(label, key=f"sample_{label}", width="stretch",
+                          on_click=lambda t=text: st.session_state.update(prompt_text=t))
         with st.form("try_it"):
             prompt = st.text_area("Prompt (or write your own)", key="prompt_text", max_chars=300, height=90)
             go_btn = st.form_submit_button("Send through the gateway", type="primary", disabled=sends >= MAX_SENDS_PER_SESSION)
@@ -532,7 +538,7 @@ def try_it_section():
                 st.session_state["last_result"] = {"kind": "err", "msg": f"Unexpected response ({r.status_code})."}
             cached_load.clear()   # so the budget gauge and journey reflect this request
         n_sent = st.session_state.get("sends", 0)
-        counter.html(f'<div style="display:flex;align-items:center;gap:10px;font-size:13px;color:#a8a8a8">'
+        counter.html(f'<div style="display:flex;align-items:center;gap:10px;font-size:13px;color:#A8A39A">'
                      f'<span>Sends this visit: {n_sent}/{MAX_SENDS_PER_SESSION}</span>{bar(100 * n_sent / MAX_SENDS_PER_SESSION, "#F2491E")}</div>')
         data, _teams, _ = cached_load()
         if st.session_state.get("last_result"):
