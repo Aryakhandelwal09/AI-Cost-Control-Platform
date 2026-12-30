@@ -17,13 +17,14 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from .auth import Team, require_team
-from .caps import check_cap, seconds_until_reset, tracker
+from .caps import seconds_until_reset, tracker
 from .config import settings
 from .db import dispose_engine
 from .errors import GatewayError, error_body
 from .logger import build_row, log_request, preview, prompt_hash
-from .pricing import PRICES, compute_cost
-from .provider import DEFAULT_GROQ_MODEL, complete
+from .pricing import PRICES, compute_cost, estimate_cost
+from .provider import DEFAULT_GROQ_MODEL, GEMINI_MODEL, complete
+from .tokens import count_messages_tokens
 
 
 log = logging.getLogger("gateway")
@@ -95,8 +96,11 @@ async def chat_completions(req: ChatRequest, request: Request, response: Respons
     p_preview = preview(messages)
 
     # 2. CAP: checked before any provider call, so a rejected request costs nothing
-    allowed, spend = await check_cap(team)
-    if not allowed:
+    estimate = estimate_cost(
+        [requested] + ([GEMINI_MODEL] if "gemini" in settings.chain else []),
+        count_messages_tokens(messages), req.max_tokens or settings.default_max_tokens)
+    reservation, spend = await tracker.reserve(team.name, team.daily_cap_usd, estimate)
+    if reservation is None:
         background.add_task(log_request, build_row(
             team=team.name, feature=feature, model=requested, prompt_tokens=0, completion_tokens=0,
             latency_ms=0, cost_usd=0.0, prompt_hash_value=p_hash, prompt_preview=p_preview, rejected=True))
@@ -108,9 +112,12 @@ async def chat_completions(req: ChatRequest, request: Request, response: Respons
             background=background)
 
     # 3. FORWARD
-    result = await complete(messages, requested, req.max_tokens, req.temperature)
-    cost = compute_cost(result.model, result.prompt_tokens, result.completion_tokens)
-    tracker.add(team.name, cost)
+    cost = 0.0
+    try:
+        result = await complete(messages, requested, req.max_tokens, req.temperature)
+        cost = compute_cost(result.model, result.prompt_tokens, result.completion_tokens)
+    finally:
+        tracker.settle(reservation, cost)   # also releases the hold if the request is cancelled
 
     # 4. LOG (after the response is sent)
     background.add_task(log_request, build_row(

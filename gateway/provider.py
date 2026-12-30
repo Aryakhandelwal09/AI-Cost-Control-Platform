@@ -23,7 +23,7 @@ log = logging.getLogger("gateway.provider")
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
 DEFAULT_GROQ_MODEL = "openai/gpt-oss-20b"
-GEMINI_MODEL = "gemini-2.0-flash"
+GEMINI_MODEL = "gemini-3.1-flash-lite"
 
 
 class ProviderError(Exception):
@@ -79,8 +79,7 @@ async def _call_openai_compatible(url, api_key, model, messages, max_tokens, tem
     if not api_key:
         raise ProviderError(f"{provider}: API key not set")
     payload = {"model": model, "messages": messages}
-    if max_tokens:
-        payload["max_tokens"] = max_tokens
+    payload["max_tokens"] = max_tokens or settings.default_max_tokens
     if temperature is not None:
         payload["temperature"] = temperature
     try:

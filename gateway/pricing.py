@@ -9,7 +9,7 @@ Verify the real numbers once before demo day (groq.com/pricing).
 """
 from dataclasses import dataclass
 
-PRICES_AS_OF = "2026-12-18"
+PRICES_AS_OF = "2026-12-30"
 
 
 @dataclass(frozen=True)
@@ -22,10 +22,12 @@ class ModelPrice:
 
 
 PRICES: dict[str, ModelPrice] = {
-    # Groq (list prices; a tracker reported a Dec 2026 increase, so re-check before demo)
-    "openai/gpt-oss-20b":  ModelPrice(0.075, 0.30, "cheap",     True,  "groq"),
-    "openai/gpt-oss-120b": ModelPrice(0.15,  0.60, "expensive", True,  "groq"),
-    # Gemini backup: PLACEHOLDER prices, replace when verified
+    # Groq (list prices from console.groq.com/docs/models, checked 30 Dec 2026)
+    "openai/gpt-oss-20b":  ModelPrice(0.17,  0.36, "cheap",     True,  "groq"),
+    "openai/gpt-oss-120b": ModelPrice(0.33,  0.71, "expensive", True,  "groq"),
+    # Gemini backup: third-party figures, NOT yet confirmed on Google's pricing page
+    "gemini-3.1-flash-lite": ModelPrice(0.25, 1.50, "cheap",   False, "gemini"),
+    # Retired 1 Jun 2026; kept only so old logged rows can still be read
     "gemini-2.0-flash":    ModelPrice(0.10,  0.40, "cheap",     False, "gemini"),
     # Terminal fallback: costs nothing
     "mock":                ModelPrice(0.0,   0.0,  "free",      True,  "mock"),
@@ -51,6 +53,11 @@ def compute_cost(model: str, prompt_tokens: int, completion_tokens: int) -> floa
     p = get_price(model)
     cost = prompt_tokens * p.input_per_m / 1_000_000 + completion_tokens * p.output_per_m / 1_000_000
     return round(cost, 6)
+
+
+def estimate_cost(models: list[str], prompt_tokens: int, max_tokens: int) -> float:
+    """Upper estimate for one request: the priciest of the models that might answer it."""
+    return max(compute_cost(m, prompt_tokens, max_tokens) for m in models)
 
 
 def cheaper_alternative(model: str) -> str | None:

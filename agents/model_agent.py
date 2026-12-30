@@ -85,7 +85,8 @@ async def run_model_agent(days: int = 30, min_requests: int = 5, max_prompt_toke
             continue
 
         g.sort(key=lambda r: r["created_at"])
-        now_cost = sum(r["cost_usd"] for r in g)
+        # same price table on both sides, so a price change does not distort savings
+        now_cost = sum(compute_cost(model, r["prompt_tokens"], r["completion_tokens"]) for r in g)
         alt_costs = [compute_cost(alt, r["prompt_tokens"], r["completion_tokens"]) for r in g]
         alt_cost = sum(alt_costs)
         saved = now_cost - alt_cost

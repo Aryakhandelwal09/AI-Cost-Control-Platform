@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     # Timeouts and retries (seconds)
     provider_timeout_s: float = 15.0
     provider_tries: int = 2          # tries per provider before falling to the next
+    default_max_tokens: int = 1024   # output limit when the caller sends none (bounds the cap reservation)
     db_write_timeout_s: float = 3.0
     db_read_timeout_s: float = 5.0
 
