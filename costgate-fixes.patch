@@ -1,0 +1,397 @@
+diff --git a/.github/workflows/tests.yml b/.github/workflows/tests.yml
+new file mode 100644
+index 0000000..b40c515
+--- /dev/null
++++ b/.github/workflows/tests.yml
+@@ -0,0 +1,12 @@
++name: tests
++on: [push, pull_request]
++jobs:
++  test:
++    runs-on: ubuntu-latest
++    steps:
++      - uses: actions/checkout@v4
++      - uses: actions/setup-python@v5
++        with:
++          python-version: "3.12"
++      - run: pip install -r requirements-dev.txt
++      - run: pytest -q
+diff --git a/agents/model_agent.py b/agents/model_agent.py
+index 41aec43..df6b642 100644
+--- a/agents/model_agent.py
++++ b/agents/model_agent.py
+@@ -85,7 +85,8 @@ async def run_model_agent(days: int = 30, min_requests: int = 5, max_prompt_toke
+             continue
+ 
+         g.sort(key=lambda r: r["created_at"])
+-        now_cost = sum(r["cost_usd"] for r in g)
++        # same price table on both sides, so a price change does not distort savings
++        now_cost = sum(compute_cost(model, r["prompt_tokens"], r["completion_tokens"]) for r in g)
+         alt_costs = [compute_cost(alt, r["prompt_tokens"], r["completion_tokens"]) for r in g]
+         alt_cost = sum(alt_costs)
+         saved = now_cost - alt_cost
+diff --git a/gateway/caps.py b/gateway/caps.py
+index 39ba266..2a493c9 100644
+--- a/gateway/caps.py
++++ b/gateway/caps.py
+@@ -1,10 +1,12 @@
+ """Per-team daily spending caps (UTC day).
+ 
+ The check runs BEFORE the provider call, so a rejected request costs nothing.
+-Spend is tracked in memory (updated the instant a request completes, so a fast loop is
+-caught even though DB logging is asynchronous) and reconciled with the database every
+-60 s using max(memory, database). One request may cross the cap; everything after is rejected.
++Each allowed request RESERVES its estimated cost before the provider call and the reservation
++is replaced by the real cost afterwards, so concurrent requests cannot all slip under the cap.
++Spend is reconciled with the database every 60 s using max(memory, database). The cap can be
++overshot by about one request. Single gateway instance only: the counters live in memory.
+ """
++import asyncio
+ import logging
+ import time
+ from datetime import datetime, timedelta, timezone
+@@ -32,28 +34,35 @@ class SpendTracker:
+         start = day_start()
+         st = self._state.get(team)
+         if st is None or st["day"] != start:   # first use, or a new UTC day: spend resets to 0
+-            st = {"day": start, "amount": 0.0, "checked": float("-inf")}
++            st = {"day": start, "amount": 0.0, "reserved": 0.0, "checked": float("-inf"), "lock": asyncio.Lock()}
+             self._state[team] = st
+         return st
+ 
+-    async def spend_today(self, team: str) -> float:
+-        st = self._get(team)
+-        if time.monotonic() - st["checked"] > REFRESH_S:
+-            st["checked"] = time.monotonic()   # set first so a failing DB is not hammered
++    async def _reconcile(self, team: str, st: dict) -> None:
++        async with st["lock"]:   # others wait for the first read instead of seeing $0
++            if time.monotonic() - st["checked"] <= REFRESH_S:
++                return
+             try:
+                 st["amount"] = max(st["amount"], await read_with_retry(spend_since, team, st["day"]))
+             except Exception as e:
+                 log.warning("Spend lookup failed for %s (%r); using in-memory total $%.6f", team, e, st["amount"])
+-        return st["amount"]
++            st["checked"] = time.monotonic()   # also after a failure, so a down DB is not hammered
+ 
+-    def add(self, team: str, cost: float) -> None:
+-        self._get(team)["amount"] += cost
++    async def reserve(self, team: str, cap: float, estimate: float) -> tuple[dict | None, float]:
++        """Returns (reservation, committed_spend). reservation is None if the cap is reached."""
++        st = self._get(team)
++        await self._reconcile(team, st)
++        # No await between this check and the increment, so it is atomic in asyncio.
++        committed = st["amount"] + st["reserved"]
++        if committed >= cap:
++            return None, committed
++        st["reserved"] += estimate
++        return {"state": st, "estimate": estimate}, committed
+ 
++    def settle(self, reservation: dict, cost: float) -> None:
++        st = reservation["state"]
++        st["reserved"] = max(0.0, st["reserved"] - reservation["estimate"])
++        st["amount"] += cost
+ 
+-tracker = SpendTracker()
+ 
+-
+-async def check_cap(team: Team) -> tuple[bool, float]:
+-    """Returns (allowed, spend_today_usd)."""
+-    spend = await tracker.spend_today(team.name)
+-    return spend < team.daily_cap_usd, spend
++tracker = SpendTracker()
+diff --git a/gateway/config.py b/gateway/config.py
+index c9ca23e..11acab5 100644
+--- a/gateway/config.py
++++ b/gateway/config.py
+@@ -31,6 +31,7 @@ class Settings(BaseSettings):
+     # Timeouts and retries (seconds)
+     provider_timeout_s: float = 15.0
+     provider_tries: int = 2          # tries per provider before falling to the next
++    default_max_tokens: int = 1024   # output limit when the caller sends none (bounds the cap reservation)
+     db_write_timeout_s: float = 3.0
+     db_read_timeout_s: float = 5.0
+ 
+diff --git a/gateway/main.py b/gateway/main.py
+index 982b10b..ec8ae51 100644
+--- a/gateway/main.py
++++ b/gateway/main.py
+@@ -17,13 +17,14 @@ from fastapi.responses import JSONResponse
+ from pydantic import BaseModel, Field
+ 
+ from .auth import Team, require_team
+-from .caps import check_cap, seconds_until_reset, tracker
++from .caps import seconds_until_reset, tracker
+ from .config import settings
+ from .db import dispose_engine
+ from .errors import GatewayError, error_body
+ from .logger import build_row, log_request, preview, prompt_hash
+-from .pricing import PRICES, compute_cost
+-from .provider import DEFAULT_GROQ_MODEL, complete
++from .pricing import PRICES, compute_cost, estimate_cost
++from .provider import DEFAULT_GROQ_MODEL, GEMINI_MODEL, complete
++from .tokens import count_messages_tokens
+ 
+ 
+ log = logging.getLogger("gateway")
+@@ -95,8 +96,11 @@ async def chat_completions(req: ChatRequest, request: Request, response: Respons
+     p_preview = preview(messages)
+ 
+     # 2. CAP: checked before any provider call, so a rejected request costs nothing
+-    allowed, spend = await check_cap(team)
+-    if not allowed:
++    estimate = estimate_cost(
++        [requested] + ([GEMINI_MODEL] if "gemini" in settings.chain else []),
++        count_messages_tokens(messages), req.max_tokens or settings.default_max_tokens)
++    reservation, spend = await tracker.reserve(team.name, team.daily_cap_usd, estimate)
++    if reservation is None:
+         background.add_task(log_request, build_row(
+             team=team.name, feature=feature, model=requested, prompt_tokens=0, completion_tokens=0,
+             latency_ms=0, cost_usd=0.0, prompt_hash_value=p_hash, prompt_preview=p_preview, rejected=True))
+@@ -108,9 +112,12 @@ async def chat_completions(req: ChatRequest, request: Request, response: Respons
+             background=background)
+ 
+     # 3. FORWARD
+-    result = await complete(messages, requested, req.max_tokens, req.temperature)
+-    cost = compute_cost(result.model, result.prompt_tokens, result.completion_tokens)
+-    tracker.add(team.name, cost)
++    cost = 0.0
++    try:
++        result = await complete(messages, requested, req.max_tokens, req.temperature)
++        cost = compute_cost(result.model, result.prompt_tokens, result.completion_tokens)
++    finally:
++        tracker.settle(reservation, cost)   # also releases the hold if the request is cancelled
+ 
+     # 4. LOG (after the response is sent)
+     background.add_task(log_request, build_row(
+diff --git a/gateway/pricing.py b/gateway/pricing.py
+index 1435d47..0321005 100644
+--- a/gateway/pricing.py
++++ b/gateway/pricing.py
+@@ -9,7 +9,7 @@ Verify the real numbers once before demo day (groq.com/pricing).
+ """
+ from dataclasses import dataclass
+ 
+-PRICES_AS_OF = "2026-12-18"
++PRICES_AS_OF = "2026-12-30"
+ 
+ 
+ @dataclass(frozen=True)
+@@ -22,10 +22,12 @@ class ModelPrice:
+ 
+ 
+ PRICES: dict[str, ModelPrice] = {
+-    # Groq (list prices; a tracker reported a Dec 2026 increase, so re-check before demo)
+-    "openai/gpt-oss-20b":  ModelPrice(0.075, 0.30, "cheap",     True,  "groq"),
+-    "openai/gpt-oss-120b": ModelPrice(0.15,  0.60, "expensive", True,  "groq"),
+-    # Gemini backup: PLACEHOLDER prices, replace when verified
++    # Groq (list prices from console.groq.com/docs/models, checked 30 Dec 2026)
++    "openai/gpt-oss-20b":  ModelPrice(0.17,  0.36, "cheap",     True,  "groq"),
++    "openai/gpt-oss-120b": ModelPrice(0.33,  0.71, "expensive", True,  "groq"),
++    # Gemini backup: third-party figures, NOT yet confirmed on Google's pricing page
++    "gemini-3.1-flash-lite": ModelPrice(0.25, 1.50, "cheap",   False, "gemini"),
++    # Retired 1 Jun 2026; kept only so old logged rows can still be read
+     "gemini-2.0-flash":    ModelPrice(0.10,  0.40, "cheap",     False, "gemini"),
+     # Terminal fallback: costs nothing
+     "mock":                ModelPrice(0.0,   0.0,  "free",      True,  "mock"),
+@@ -53,6 +55,11 @@ def compute_cost(model: str, prompt_tokens: int, completion_tokens: int) -> floa
+     return round(cost, 6)
+ 
+ 
++def estimate_cost(models: list[str], prompt_tokens: int, max_tokens: int) -> float:
++    """Upper estimate for one request: the priciest of the models that might answer it."""
++    return max(compute_cost(m, prompt_tokens, max_tokens) for m in models)
++
++
+ def cheaper_alternative(model: str) -> str | None:
+     """Cheapest verified real model priced below `model` (used by Agent 2). None if already cheapest."""
+     cur = get_price(model)
+diff --git a/gateway/provider.py b/gateway/provider.py
+index 85e7b8c..ed4ae55 100644
+--- a/gateway/provider.py
++++ b/gateway/provider.py
+@@ -23,7 +23,7 @@ log = logging.getLogger("gateway.provider")
+ GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+ GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+ DEFAULT_GROQ_MODEL = "openai/gpt-oss-20b"
+-GEMINI_MODEL = "gemini-2.0-flash"
++GEMINI_MODEL = "gemini-3.1-flash-lite"
+ 
+ 
+ class ProviderError(Exception):
+@@ -79,8 +79,7 @@ async def _call_openai_compatible(url, api_key, model, messages, max_tokens, tem
+     if not api_key:
+         raise ProviderError(f"{provider}: API key not set")
+     payload = {"model": model, "messages": messages}
+-    if max_tokens:
+-        payload["max_tokens"] = max_tokens
++    payload["max_tokens"] = max_tokens or settings.default_max_tokens
+     if temperature is not None:
+         payload["temperature"] = temperature
+     try:
+diff --git a/pytest.ini b/pytest.ini
+new file mode 100644
+index 0000000..5ee6477
+--- /dev/null
++++ b/pytest.ini
+@@ -0,0 +1,2 @@
++[pytest]
++testpaths = tests
+diff --git a/requirements-dev.txt b/requirements-dev.txt
+new file mode 100644
+index 0000000..152b054
+--- /dev/null
++++ b/requirements-dev.txt
+@@ -0,0 +1,2 @@
++-r requirements.txt
++pytest==8.3.4
+diff --git a/tests/conftest.py b/tests/conftest.py
+new file mode 100644
+index 0000000..23c8679
+--- /dev/null
++++ b/tests/conftest.py
+@@ -0,0 +1,14 @@
++import os, sqlite3, sys, tempfile
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parent.parent
++sys.path.insert(0, str(ROOT))
++TMP = Path(tempfile.mkdtemp())
++# Set before the app is imported: throwaway database, no network, no real keys
++os.environ.update(DATABASE_URL=f"sqlite+aiosqlite:///{TMP/'test.db'}", MOCK_LLM="true",
++                  SPILLOVER_PATH=str(TMP / "spill.jsonl"), PROVIDER_CHAIN="groq,gemini,mock",
++                  ENV_FILE=str(TMP / "none"))
++con = sqlite3.connect(TMP / "test.db")
++con.executescript((ROOT / "schema_sqlite.sql").read_text())
++con.commit()
++con.close()
+diff --git a/tests/test_gateway.py b/tests/test_gateway.py
+new file mode 100644
+index 0000000..209d92e
+--- /dev/null
++++ b/tests/test_gateway.py
+@@ -0,0 +1,124 @@
++import asyncio
++from datetime import datetime, timedelta, timezone
++
++import httpx
++import pytest
++
++import gateway.caps as caps
++import gateway.main as main
++import gateway.provider as provider
++from agents.cache_agent import run_cache_agent
++from agents.model_agent import run_model_agent
++from gateway.auth import Team, require_team
++from gateway.config import settings
++from gateway.db import count_requests, dispose_engine, insert_rows
++from gateway.logger import build_row, prompt_hash
++from gateway.pricing import compute_cost, estimate_cost
++
++MSG = [{"role": "user", "content": "hi"}]
++
++
++def run(coro):
++    async def wrapped():
++        try:
++            return await coro
++        finally:
++            await dispose_engine()
++    return asyncio.run(wrapped())
++
++
++def test_concurrent_requests_cannot_bypass_cap(monkeypatch):
++    cap = 0.002
++    main.app.dependency_overrides[require_team] = lambda: Team("burst", "k", cap, "openai/gpt-oss-20b")
++    real = main.complete
++
++    async def slow(*args):
++        await asyncio.sleep(0.5)
++        return await real(*args)
++    monkeypatch.setattr(main, "complete", slow)
++
++    async def go():
++        transport = httpx.ASGITransport(app=main.app)
++        async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
++            return await asyncio.gather(*[client.post("/v1/chat/completions", json={"messages": MSG})
++                                          for _ in range(200)])
++    try:
++        responses = run(go())
++    finally:
++        main.app.dependency_overrides.clear()
++    accepted = [r for r in responses if r.status_code == 200]
++    spent = sum(float(r.headers["x-gateway-cost-usd"]) for r in accepted)
++    assert accepted and len(accepted) < 200
++    assert spent <= cap
++    assert all(r.status_code == 429 for r in responses if r not in accepted)
++
++
++def test_settle_releases_reservation():
++    async def go():
++        t = caps.SpendTracker()
++        first, _ = await t.reserve("a", 1.0, 1.0)
++        blocked, _ = await t.reserve("a", 1.0, 1.0)
++        t.settle(first, 0.1)
++        second, spend = await t.reserve("a", 1.0, 1.0)
++        return first, blocked, second, spend
++    first, blocked, second, spend = run(go())
++    assert first and blocked is None and second and spend == pytest.approx(0.1)
++
++
++def test_spend_resets_at_utc_midnight(monkeypatch):
++    today = datetime(2030, 1, 1, tzinfo=timezone.utc)
++
++    async def go():
++        t = caps.SpendTracker()
++        monkeypatch.setattr(caps, "day_start", lambda: today)
++        held, _ = await t.reserve("night", 0.001, 0.001)
++        monkeypatch.setattr(caps, "day_start", lambda: today + timedelta(days=1))
++        fresh, spend = await t.reserve("night", 0.001, 0.0005)
++        t.settle(held, 0.001)   # yesterday's request finishing late
++        return fresh, spend, t._get("night")
++    fresh, spend, state = run(go())
++    assert fresh and spend == 0
++    assert state["amount"] == 0 and state["reserved"] == pytest.approx(0.0005)
++
++
++def test_pricing():
++    assert compute_cost("openai/gpt-oss-20b", 1_000_000, 1_000_000) == pytest.approx(0.53)
++    assert estimate_cost(["openai/gpt-oss-20b", "gemini-3.1-flash-lite"], 0, 1_000_000) == pytest.approx(1.50)
++    with pytest.raises(ValueError):
++        compute_cost("nope", 1, 1)
++
++
++@pytest.mark.parametrize("failing,expected", [((), "groq"), (("groq",), "gemini"), (("groq", "gemini"), "mock")])
++def test_fallback_chain(monkeypatch, failing, expected):
++    async def fake(name, model, messages, max_tokens, temperature):
++        if name in failing:
++            raise provider.RateLimitError(name)
++        return provider.Completion("ok", model, name, 1, 1)
++    monkeypatch.setattr(settings, "mock_llm", False)
++    monkeypatch.setattr(provider, "_call_provider", fake)
++    result = run(provider.complete(MSG, "openai/gpt-oss-20b"))
++    assert result.provider == expected
++    assert result.degraded == (expected == "mock")
++
++
++def _row(team, model, text="same question"):
++    return build_row(team=team, feature="f", model=model, prompt_tokens=100, completion_tokens=100,
++                     latency_ms=1, cost_usd=compute_cost(model, 100, 100),
++                     prompt_hash_value=prompt_hash([{"role": "user", "content": text}]))
++
++
++def test_insert_is_idempotent_and_agents_compute_savings():
++    async def go():
++        before = await count_requests()
++        rows = [_row("agents", "openai/gpt-oss-120b") for _ in range(5)]
++        await insert_rows(rows)
++        await insert_rows(rows)
++        added = await count_requests() - before
++        return added, await run_cache_agent(write=False), await run_model_agent(write=False)
++    added, cache, model = run(go())
++    assert added == 5
++    rec = next(r for r in cache["recommendations"] if r["team"] == "agents")
++    assert rec["savings_usd"] == pytest.approx(4 * compute_cost("openai/gpt-oss-120b", 100, 100))
++    rec = next(r for r in model["recommendations"] if r["team"] == "agents")
++    expected = 5 * (compute_cost("openai/gpt-oss-120b", 100, 100) - compute_cost("openai/gpt-oss-20b", 100, 100))
++    assert rec["savings_usd"] == pytest.approx(expected)
