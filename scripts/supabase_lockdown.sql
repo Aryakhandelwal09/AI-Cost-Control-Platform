@@ -7,7 +7,7 @@ alter table public.requests enable row level security;
 alter table public.teams    enable row level security;
 
 -- 2) A READ-ONLY login for the dashboard. It can read requests, and only the non-secret columns of
---    teams (never api_key).
+--    teams (never key_hash).
 create role dashboard_ro with login password 'CHOOSE_A_LONG_RANDOM_PASSWORD';
 grant usage on schema public to dashboard_ro;
 grant select on public.requests to dashboard_ro;

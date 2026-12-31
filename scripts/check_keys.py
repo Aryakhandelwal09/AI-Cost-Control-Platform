@@ -10,6 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from gateway.auth import hash_key  # noqa: E402
 from gateway.config import settings  # noqa: E402
 from gateway.db import dispose_engine, get_engine, load_teams, read_with_retry  # noqa: E402
 
@@ -30,16 +31,16 @@ async def main():
         sys.exit(f"Cannot read the teams table: {e!r}")
     finally:
         await dispose_engine()
-    by_name = {t["team"]: t["api_key"] for t in db_teams}
+    by_name = {t["team"]: t["key_hash"] for t in db_teams}
     all_ok = True
     for team, var in VARS.items():
         mine, theirs = file_keys.get(var), by_name.get(team)
         if theirs is None:
             status = "MISSING in database"
-        elif mine == theirs:
+        elif mine and hash_key(mine) == theirs:
             status = "OK"
         else:
-            status = f"MISMATCH (file ...{(mine or '????')[-4:]} vs database ...{theirs[-4:]})"
+            status = f"MISMATCH (file key ...{(mine or '????')[-4:]})"
         all_ok &= status == "OK"
         print(f"  {team:<14} {status}")
     print("\nAll keys match." if all_ok else "\nFix needed. See the steps in the chat.")

@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS requests (
 );
 
 CREATE TABLE IF NOT EXISTS teams (
-  api_key        TEXT PRIMARY KEY,
+  key_hash        TEXT PRIMARY KEY,  -- SHA-256 of the team key
   team           TEXT,
   daily_cap_usd  NUMERIC,
   default_model  TEXT

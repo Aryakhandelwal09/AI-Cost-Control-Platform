@@ -88,8 +88,8 @@ def parse_dt(value) -> datetime:
 
 async def load_teams() -> list[dict]:
     async with get_engine().connect() as conn:
-        rows = (await conn.execute(sa.text("SELECT api_key, team, daily_cap_usd, default_model FROM teams"))).all()
-    return [{"api_key": r[0], "team": r[1], "daily_cap_usd": float(r[2] or 0), "default_model": r[3]} for r in rows]
+        rows = (await conn.execute(sa.text("SELECT key_hash, team, daily_cap_usd, default_model FROM teams"))).all()
+    return [{"key_hash": r[0], "team": r[1], "daily_cap_usd": float(r[2] or 0), "default_model": r[3]} for r in rows]
 
 
 async def spend_since(team: str, start: datetime) -> float:
